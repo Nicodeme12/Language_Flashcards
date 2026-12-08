@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+*.sqlite3
+staticfiles/
+.venv/
+venv/
+next-frontend/node_modules/
+next-frontend/.next/
+next-frontend/.vercel/
+next-frontend/*.tsbuildinfo
