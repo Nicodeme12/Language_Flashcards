@@ -45,6 +45,8 @@ export default function Home() {
   const [authMessage, setAuthMessage] = useState('');
   const [authError, setAuthError] = useState('');
   const [isAuthenticating, setIsAuthenticating] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const [cards, setCards] = useState<any[]>([]);
   const [filteredCards, setFilteredCards] = useState<any[]>([]);
@@ -105,7 +107,18 @@ export default function Home() {
   };
 
   const handleLogout = async () => {
-    await supabase.auth.signOut();
+    setLogoutError('');
+    setIsLoggingOut(true);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) {
+        setLogoutError(error.message);
+      }
+    } catch (error) {
+      setLogoutError(error instanceof Error ? error.message : 'Unable to sign out right now.');
+    } finally {
+      setIsLoggingOut(false);
+    }
   };
 
   const fetchCards = async () => {
@@ -549,10 +562,19 @@ export default function Home() {
               <strong title={user.email}>{user.email}</strong>
               <span>LEARNER ACCOUNT</span>
             </div>
-            <button className="profile-logout" onClick={handleLogout} aria-label="Sign out" title="Sign out">
-              ↗
+            <button
+              className="profile-logout"
+              type="button"
+              onClick={handleLogout}
+              aria-label={isLoggingOut ? 'Signing out' : 'Sign out'}
+              title="Sign out"
+              disabled={isLoggingOut}
+            >
+              <span className="profile-logout-label">{isLoggingOut ? 'Signing out…' : 'Sign out'}</span>
+              <span className="profile-logout-icon" aria-hidden="true">↗</span>
             </button>
           </div>
+          {logoutError && <p className="profile-logout-error" role="alert">{logoutError}</p>}
         </div>
       </aside>
 
