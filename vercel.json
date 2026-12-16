@@ -1,0 +1,17 @@
+{
+  "services": {
+    "backend": {
+      "root": ".",
+      "entrypoint": "mysite.wsgi:application"
+    },
+    "frontend": {
+      "root": "next-frontend",
+      "framework": "nextjs"
+    }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": { "service": "backend" } },
+    { "source": "/admin/(.*)", "destination": { "service": "backend" } },
+    { "source": "/(.*)", "destination": { "service": "frontend" } }
+  ]
+}
