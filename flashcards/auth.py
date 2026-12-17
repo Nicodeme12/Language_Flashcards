@@ -1,10 +1,13 @@
 import base64
 import json
+import logging
 import jwt
 from jwt import PyJWKClient
 from django.conf import settings
 from rest_framework.response import Response
 from rest_framework import status
+
+logger = logging.getLogger(__name__)
 
 
 def _decode_payload(token):
@@ -60,8 +63,10 @@ def require_learner(request):
     except jwt.ExpiredSignatureError:
         return Response({"error": "Access token has expired"}, status=status.HTTP_401_UNAUTHORIZED)
     except jwt.InvalidTokenError as e:
+        logger.warning("JWT invalid: %s", e)
         return Response({"error": f"Invalid access token: {str(e)}"}, status=status.HTTP_401_UNAUTHORIZED)
     except Exception as e:
+        logger.exception("JWT verification failed unexpectedly")
         return Response({"error": f"Unable to verify token: {str(e)}"}, status=status.HTTP_401_UNAUTHORIZED)
 
     role = payload.get('app_metadata', {}).get('role') or payload.get('role') or 'learner'
