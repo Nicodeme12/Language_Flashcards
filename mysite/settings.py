@@ -178,6 +178,7 @@ SUPABASE_JWT_SECRET = os.getenv(
     "SUPABASE_JWT_SECRET",
     "test-only-secret" if IS_TEST_RUN else "",
 )
+SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
 if not DEBUG and not IS_TEST_RUN and not SUPABASE_URL:
     raise ImproperlyConfigured("SUPABASE_URL must be configured for production.")
 
