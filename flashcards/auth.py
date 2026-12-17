@@ -1,7 +1,7 @@
 import base64
 import json
-import requests
 import jwt
+from jwt import PyJWKClient
 from django.conf import settings
 from rest_framework.response import Response
 from rest_framework import status
@@ -16,19 +16,16 @@ def _decode_payload(token):
         return None
 
 
-def _fetch_jwks():
+def _get_jwks_client():
     supabase_url = getattr(settings, 'SUPABASE_URL', '').rstrip('/')
-    if not supabase_url:
-        raise jwt.InvalidTokenError('SUPABASE_URL not configured')
+    anon_key = getattr(settings, 'SUPABASE_ANON_KEY', '')
     jwks_url = f"{supabase_url}/auth/v1/.well-known/jwks.json"
-    # Supabase requires apikey header for JWKS
-    apikey = getattr(settings, 'SUPABASE_ANON_KEY', '') or getattr(settings, 'SUPABASE_JWT_SECRET', '')
-    headers = {}
-    if apikey:
-        headers['apikey'] = apikey
-    resp = requests.get(jwks_url, headers=headers, timeout=10)
-    resp.raise_for_status()
-    return resp.json().get('keys', [])
+    return PyJWKClient(
+        jwks_url,
+        headers={"apikey": anon_key},
+        cache_keys=True,
+        lifespan=300,
+    )
 
 
 def _verify_token(token):
@@ -36,23 +33,15 @@ def _verify_token(token):
     alg = header.get('alg', 'HS256')
 
     if alg in ('ES256', 'RS256'):
-        keys = _fetch_jwks()
-        kid = header.get('kid')
-        key_data = None
-        if kid:
-            matched = [k for k in keys if k.get('kid') == kid]
-            key_data = matched[0] if matched else None
-        if not key_data and keys:
-            key_data = keys[0]
-        if not key_data:
-            raise jwt.InvalidTokenError('Matching signing key not found')
-        if alg == 'ES256':
-            public_key = jwt.algorithms.ECAlgorithm.from_jwk(json.dumps(key_data))
-        else:
-            public_key = jwt.algorithms.RSAAlgorithm.from_jwk(json.dumps(key_data))
-        return jwt.decode(token, public_key, algorithms=[alg], audience='authenticated')
+        client = _get_jwks_client()
+        signing_key = client.get_signing_key_from_jwt(token)
+        return jwt.decode(
+            token,
+            signing_key.key,
+            algorithms=[alg],
+            audience='authenticated',
+        )
 
-    # Legacy HS256 fallback
     secret = getattr(settings, 'SUPABASE_JWT_SECRET', '')
     if not secret:
         raise jwt.InvalidTokenError('SUPABASE_JWT_SECRET not configured')
@@ -70,10 +59,10 @@ def require_learner(request):
         payload = _verify_token(token)
     except jwt.ExpiredSignatureError:
         return Response({"error": "Access token has expired"}, status=status.HTTP_401_UNAUTHORIZED)
-    except jwt.InvalidTokenError:
-        return Response({"error": "Invalid access token"}, status=status.HTTP_401_UNAUTHORIZED)
-    except Exception:
-        return Response({"error": "Unable to verify token"}, status=status.HTTP_401_UNAUTHORIZED)
+    except jwt.InvalidTokenError as e:
+        return Response({"error": f"Invalid access token: {str(e)}"}, status=status.HTTP_401_UNAUTHORIZED)
+    except Exception as e:
+        return Response({"error": f"Unable to verify token: {str(e)}"}, status=status.HTTP_401_UNAUTHORIZED)
 
     role = payload.get('app_metadata', {}).get('role') or payload.get('role') or 'learner'
     if role not in ('learner', 'admin'):
