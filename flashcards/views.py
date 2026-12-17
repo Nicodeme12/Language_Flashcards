@@ -58,13 +58,17 @@ def generate_help_reply(message):
     return reply
 
 
-# --- HELPER: Verify Supabase Token ---
+# --- HELPER: Verify Supabase Token (manual JWKS fetch via requests) ---
 @lru_cache(maxsize=4)
-def _supabase_jwks_client(url):
-    return jwt.PyJWKClient(
+def _fetch_jwks(url):
+    anon_key = getattr(settings, 'SUPABASE_ANON_KEY', '')
+    response = requests.get(
         url,
-        headers={"apikey": getattr(settings, 'SUPABASE_ANON_KEY', '')},
+        headers={"apikey": anon_key},
+        timeout=10,
     )
+    response.raise_for_status()
+    return response.json().get("keys", [])
 
 
 def _supabase_signing_key(token, algorithm):
@@ -76,8 +80,25 @@ def _supabase_signing_key(token, algorithm):
     if algorithm in {'ES256', 'RS256'}:
         jwks_url = f'{settings.SUPABASE_URL}/auth/v1/.well-known/jwks.json'
         try:
-            return _supabase_jwks_client(jwks_url).get_signing_key_from_jwt(token).key
-        except jwt.PyJWKClientError as error:
+            keys = _fetch_jwks(jwks_url)
+            header = jwt.get_unverified_header(token)
+            kid = header.get('kid')
+
+            for key_data in keys:
+                if key_data.get('kid') == kid:
+                    if algorithm == 'ES256':
+                        return jwt.algorithms.ECAlgorithm.from_jwk(key_data)
+                    else:
+                        return jwt.algorithms.RSAAlgorithm.from_jwk(key_data)
+
+            if keys:
+                if algorithm == 'ES256':
+                    return jwt.algorithms.ECAlgorithm.from_jwk(keys[0])
+                else:
+                    return jwt.algorithms.RSAAlgorithm.from_jwk(keys[0])
+
+            raise AuthenticationFailed('Matching signing key not found')
+        except Exception as error:
             raise AuthenticationFailed(f'Unable to verify token: {error}') from error
 
     raise AuthenticationFailed('Unsupported token algorithm')
