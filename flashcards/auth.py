@@ -1,10 +1,10 @@
 import base64
 import json
+import requests
+import jwt
 from django.conf import settings
 from rest_framework.response import Response
 from rest_framework import status
-import requests
-import jwt
 
 
 def _decode_payload(token):
@@ -16,26 +16,43 @@ def _decode_payload(token):
         return None
 
 
+def _fetch_jwks():
+    supabase_url = getattr(settings, 'SUPABASE_URL', '').rstrip('/')
+    if not supabase_url:
+        raise jwt.InvalidTokenError('SUPABASE_URL not configured')
+    jwks_url = f"{supabase_url}/auth/v1/.well-known/jwks.json"
+    # Supabase requires apikey header for JWKS
+    apikey = getattr(settings, 'SUPABASE_ANON_KEY', '') or getattr(settings, 'SUPABASE_JWT_SECRET', '')
+    headers = {}
+    if apikey:
+        headers['apikey'] = apikey
+    resp = requests.get(jwks_url, headers=headers, timeout=10)
+    resp.raise_for_status()
+    return resp.json().get('keys', [])
+
+
 def _verify_token(token):
     header = jwt.get_unverified_header(token)
     alg = header.get('alg', 'HS256')
 
-    # New Supabase projects sign with ES256 / ECC P-256 via JWKS
     if alg in ('ES256', 'RS256'):
-        supabase_url = getattr(settings, 'SUPABASE_URL', '').rstrip('/')
-        if not supabase_url:
-            raise jwt.InvalidTokenError('SUPABASE_URL not configured')
-        jwks_url = f"{supabase_url}/auth/v1/.well-known/jwks.json"
-        jwks = requests.get(jwks_url, timeout=5).json()
+        keys = _fetch_jwks()
         kid = header.get('kid')
-        keys = jwks.get('keys', [])
-        key_data = next((k for k in keys if k.get('kid') == kid), None) if kid else (keys[0] if keys else None)
+        key_data = None
+        if kid:
+            matched = [k for k in keys if k.get('kid') == kid]
+            key_data = matched[0] if matched else None
+        if not key_data and keys:
+            key_data = keys[0]
         if not key_data:
             raise jwt.InvalidTokenError('Matching signing key not found')
-        public_key = jwt.algorithms.ECAlgorithm.from_jwk(json.dumps(key_data)) if alg == 'ES256' else jwt.algorithms.RSAAlgorithm.from_jwk(json.dumps(key_data))
+        if alg == 'ES256':
+            public_key = jwt.algorithms.ECAlgorithm.from_jwk(json.dumps(key_data))
+        else:
+            public_key = jwt.algorithms.RSAAlgorithm.from_jwk(json.dumps(key_data))
         return jwt.decode(token, public_key, algorithms=[alg], audience='authenticated')
 
-    # Legacy HS256 shared secret
+    # Legacy HS256 fallback
     secret = getattr(settings, 'SUPABASE_JWT_SECRET', '')
     if not secret:
         raise jwt.InvalidTokenError('SUPABASE_JWT_SECRET not configured')
