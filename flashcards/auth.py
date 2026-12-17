@@ -60,11 +60,12 @@ def require_learner(request):
 
     try:
         payload = _verify_token(token)
-    except jwt.ExpiredSignatureError:
+        except jwt.ExpiredSignatureError:
         return Response({"error": "Access token has expired"}, status=status.HTTP_401_UNAUTHORIZED)
     except jwt.InvalidTokenError as e:
-        logger.warning("JWT invalid: %s", e)
         return Response({"error": f"Invalid access token: {str(e)}"}, status=status.HTTP_401_UNAUTHORIZED)
+    except Exception as e:
+        return Response({"error": f"Unable to verify token: {str(e)}"}, status=status.HTTP_401_UNAUTHORIZED)
     except Exception as e:
         logger.exception("JWT verification failed unexpectedly")
         return Response({"error": f"Unable to verify token: {str(e)}"}, status=status.HTTP_401_UNAUTHORIZED)
