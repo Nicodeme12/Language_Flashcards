@@ -12,7 +12,7 @@ from .serializers import CardSerializer
 from rest_framework.exceptions import AuthenticationFailed
 import jwt
 from django.conf import settings
-import requests # <-- NEW IMPORT for translation
+import requests
 
 logger = logging.getLogger(__name__)
 
@@ -57,10 +57,14 @@ def generate_help_reply(message):
         raise ValueError('OpenAI returned an empty help reply')
     return reply
 
+
 # --- HELPER: Verify Supabase Token ---
 @lru_cache(maxsize=4)
 def _supabase_jwks_client(url):
-    return jwt.PyJWKClient(url)
+    return jwt.PyJWKClient(
+        url,
+        headers={"apikey": getattr(settings, 'SUPABASE_ANON_KEY', '')},
+    )
 
 
 def _supabase_signing_key(token, algorithm):
@@ -74,7 +78,7 @@ def _supabase_signing_key(token, algorithm):
         try:
             return _supabase_jwks_client(jwks_url).get_signing_key_from_jwt(token).key
         except jwt.PyJWKClientError as error:
-            raise AuthenticationFailed('Unable to verify token') from error
+            raise AuthenticationFailed(f'Unable to verify token: {error}') from error
 
     raise AuthenticationFailed('Unsupported token algorithm')
 
@@ -115,6 +119,7 @@ def verify_supabase_token(request, allowed_roles=('learner',)):
     if _supabase_role(payload) not in allowed_roles:
         raise AuthenticationFailed('Wrong role')
     return payload
+
 
 # --- HELPER: Free Translation API ---
 def get_translation(text, source, target):
@@ -202,7 +207,7 @@ def card_list(request):
         cards = Card.objects.all()
         serializer = CardSerializer(cards, many=True)
         return Response(serializer.data)
-    
+
     elif request.method == 'POST':
         data = request.data.copy()
         deck_id = data.get('deck')
@@ -247,6 +252,7 @@ def card_list(request):
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+
 # 2. GET, PATCH, or DELETE a specific card
 @api_view(['GET', 'PATCH', 'DELETE'])
 @authentication_classes([])
@@ -273,6 +279,7 @@ def card_detail(request, card_id):
         card.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+
 # 3. The Spaced Repetition Rule
 @api_view(['POST'])
 @authentication_classes([])
@@ -286,19 +293,20 @@ def rate_card(request, card_id):
         card = Card.objects.get(id=card_id)
     except Card.DoesNotExist:
         return Response({"error": "Card not found"}, status=status.HTTP_404_NOT_FOUND)
-    
+
     result = request.data.get('result')
-    
+
     if result not in ['correct', 'wrong']:
         return Response({"error": "Result must be 'correct' or 'wrong'"}, status=status.HTTP_400_BAD_REQUEST)
-    
+
     if result == 'correct':
         next_date = timezone.now().date() + timedelta(days=3)
     else:
         next_date = timezone.now().date() + timedelta(days=1)
-        
+
     review = Review.objects.create(card=card, result=result, next_review=next_date)
     return Response({"message": "Review saved", "next_review": next_date}, status=status.HTTP_201_CREATED)
+
 
 # 4. The Analytics Endpoint (Cards Due Today)
 @api_view(['GET'])
@@ -312,7 +320,7 @@ def cards_due_today(request):
     today = timezone.now().date()
     due_cards = []
     all_cards = Card.objects.all()
-    
+
     for card in all_cards:
         latest_review = card.reviews.order_by('-id').first()
         if not latest_review or latest_review.next_review <= today:
@@ -320,6 +328,7 @@ def cards_due_today(request):
 
     serializer = CardSerializer(due_cards, many=True)
     return Response({"count": len(due_cards), "cards": serializer.data})
+
 
 # 5. Deck List
 @api_view(['GET', 'POST'])
@@ -329,39 +338,39 @@ def deck_list(request):
         payload = verify_supabase_token(request)
     except AuthenticationFailed as e:
         return Response({'error': str(e)}, status=status.HTTP_401_UNAUTHORIZED)
-        
+
     user_email = payload.get('email', 'unknown@example.com')
 
     if request.method == 'GET':
-        # Only show decks belonging to this user
         decks = Deck.objects.filter(user_email=user_email)
         return Response([{
-            "id": d.id, 
+            "id": d.id,
             "name": d.name,
             "source_language": d.source_language,
             "target_language": d.target_language
         } for d in decks])
-        
+
     elif request.method == 'POST':
         name = request.data.get('name')
         source_lang = request.data.get('source_language', 'en')
         target_lang = request.data.get('target_language', 'rw')
-        
+
         if not name:
             return Response({"error": "Name is required"}, status=status.HTTP_400_BAD_REQUEST)
-            
+
         deck = Deck.objects.create(
-            name=name, 
+            name=name,
             user_email=user_email,
             source_language=source_lang,
             target_language=target_lang
         )
         return Response({
-            "id": deck.id, 
+            "id": deck.id,
             "name": deck.name,
             "source_language": deck.source_language,
             "target_language": deck.target_language
         }, status=status.HTTP_201_CREATED)
+
 
 # 6. Deck Detail
 @api_view(['GET', 'PATCH', 'DELETE'])
@@ -379,7 +388,7 @@ def deck_detail(request, deck_id):
 
     if request.method == 'GET':
         return Response({
-            "id": deck.id, 
+            "id": deck.id,
             "name": deck.name,
             "source_language": deck.source_language,
             "target_language": deck.target_language
@@ -390,7 +399,7 @@ def deck_detail(request, deck_id):
         deck.target_language = request.data.get('target_language', deck.target_language)
         deck.save()
         return Response({
-            "id": deck.id, 
+            "id": deck.id,
             "name": deck.name,
             "source_language": deck.source_language,
             "target_language": deck.target_language
@@ -398,6 +407,7 @@ def deck_detail(request, deck_id):
     elif request.method == 'DELETE':
         deck.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 # --- 7. HELP REQUEST & TUTOR REPLY ENDPOINTS ---
 @api_view(['POST', 'GET'])
@@ -482,16 +492,17 @@ def help_request(request):
             help_requests = help_requests.filter(user_email=user_email)
 
         data = [{
-            "id": r.id, 
-            "email": r.user_email, 
-            "message": r.message, 
-            "status": r.status, 
+            "id": r.id,
+            "email": r.user_email,
+            "message": r.message,
+            "status": r.status,
             "reply": r.reply,
             "reply_source": r.reply_source,
             "created_at": r.created_at,
             "replied_at": r.replied_at,
         } for r in help_requests]
         return Response(data)
+
 
 @api_view(['POST'])
 @authentication_classes([])
